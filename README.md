@@ -13,6 +13,7 @@ A standalone, zero-database web application for extracting and verifying handwri
 ## Local Development
 
 ```powershell
+pip install -r requirements.backend.txt
 .venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8010
 ```
 

@@ -55,6 +55,16 @@ async def root():
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.get("/styles.css", include_in_schema=False)
+async def root_styles():
+    return FileResponse(STATIC_DIR / "styles.css", media_type="text/css")
+
+
+@app.get("/app.js", include_in_schema=False)
+async def root_app_js():
+    return FileResponse(STATIC_DIR / "app.js", media_type="application/javascript")
+
+
 @app.get("/api/health")
 async def health():
     return JSONResponse(pipeline.status())

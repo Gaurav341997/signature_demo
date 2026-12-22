@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SigMatch AI — Signature Verification</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M16 3l5 5L8 21H3v-5L16 3z" />
+            <path d="M3 21h18" />
+          </svg>
+        </div>
+        <div>
+          <h1>SigMatch AI</h1>
+          <p class="subtitle">Automatic Signature Extraction &amp; Matching (No Database Needed)</p>
+        </div>
+      </div>
+      <div class="header-badges">
+        <span class="pill pill-accent">Zero-DB Stateless</span>
+        <span class="pill" id="health-pill">Checking engine...</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- Step 1: Upload & Run -->
+    <section class="card upload-card">
+      <div class="card-header">
+        <div>
+          <h2>1. Upload Documents</h2>
+          <p class="muted">
+            Upload <strong>1 document containing multiple signatures</strong>, or <strong>2+ documents</strong> to compare across files.
+          </p>
+        </div>
+        <div class="demo-actions">
+          <button type="button" class="btn btn-secondary" id="load-multisig-btn">
+            Demo: 1 Doc (3 Signatures)
+          </button>
+          <button type="button" class="btn btn-secondary" id="load-demo-btn">
+            Demo: 3 Separate PDFs
+          </button>
+        </div>
+      </div>
+
+      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Drop PDF or image files here or click to browse">
+        <input type="file" id="file-input" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp" hidden />
+        <div class="dropzone-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M12 16V4m0 0l-4 4m4-4l4 4" />
+            <path d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+          </svg>
+        </div>
+        <p class="dropzone-title">Drag &amp; drop PDFs or document images here</p>
+        <p class="dropzone-hint">or <span class="link-like">browse files</span> · PDF, PNG, JPG, WEBP, TIFF, BMP</p>
+      </div>
+
+      <div id="file-queue-wrap" class="file-queue-wrap hidden">
+        <div class="queue-header">
+          <span id="file-count-label">0 documents ready</span>
+          <button type="button" class="btn-link danger" id="clear-files-btn">Clear all</button>
+        </div>
+        <ul class="file-queue" id="file-queue"></ul>
+      </div>
+
+      <!-- Collapsible Advanced Options -->
+      <details class="advanced-panel">
+        <summary>Advanced Settings (Comparison Mode, DPI, Thresholds)</summary>
+        <div class="settings-grid">
+          <div class="field">
+            <label for="comparison-mode">Comparison Mode</label>
+            <select id="comparison-mode">
+              <option value="all_pairs" selected>All Pairs (Within &amp; Across Docs)</option>
+              <option value="cross_doc_only">Cross-Document Pairs Only (2+ Docs)</option>
+              <option value="reference_first">First Signature / Doc #1 as Reference</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="pdf-dpi">PDF Render Quality (PyMuPDF)</label>
+            <select id="pdf-dpi">
+              <option value="150">150 DPI (Fast)</option>
+              <option value="200" selected>200 DPI (Recommended)</option>
+              <option value="250">250 DPI (High Detail)</option>
+              <option value="300">300 DPI (Print Quality)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="yolo-conf">YOLO Detection Sensitivity (<span id="yolo-conf-val">0.25</span>)</label>
+            <input type="range" id="yolo-conf" min="0.10" max="0.80" step="0.05" value="0.25" />
+          </div>
+
+          <div class="field">
+            <label for="match-threshold">Match Score Cutoff (<span id="match-threshold-val">70%</span>)</label>
+            <input type="range" id="match-threshold" min="45" max="92" step="1" value="70" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="api-base-url">Backend API URL (optional, for split Vercel deploys)</label>
+          <input type="url" id="api-base-url" placeholder="Same origin (e.g. https://your-api.onrender.com)" />
+        </div>
+
+        <label class="checkbox-label">
+          <input type="checkbox" id="allow-fallback" checked />
+          <span>Fallback to OpenCV ink crop if YOLO detects 0 boxes on a small pre-cropped signature image</span>
+        </label>
+      </details>
+
+      <div class="actions-bar">
+        <div class="pipeline-mini">
+          <span>PyMuPDF</span> → <span>YOLO</span> → <span>OpenCV</span> → <span>PyTorch Siamese</span>
+        </div>
+        <button type="button" class="btn btn-primary" id="analyze-btn" disabled>
+          <span class="btn-text">Compare Signatures</span>
+          <span class="spinner hidden" id="analyze-spinner"></span>
+        </button>
+      </div>
+
+      <div id="error-banner" class="alert alert-error hidden" role="alert"></div>
+    </section>
+
+    <!-- Step 2: Results Section -->
+    <section id="results-section" class="results-section hidden">
+      <!-- Plain-English Summary + KPIs -->
+      <div class="card summary-card">
+        <div class="summary-headline" id="summary-headline"></div>
+        <div class="kpi-grid" id="kpi-grid"></div>
+        <div class="groups-section" id="groups-section"></div>
+      </div>
+
+      <!-- Tabbed Result Views -->
+      <div class="card tabs-card">
+        <div class="tabs-bar" role="tablist" aria-label="Analysis Result Views">
+          <button type="button" class="tab-btn active" role="tab" data-tab="tab-matches" aria-selected="true">
+            Pairwise Matches <span class="tab-count" id="tab-count-matches">0</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" data-tab="tab-pages" aria-selected="false">
+            YOLO Page Boxes <span class="tab-count" id="tab-count-pages">0</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" data-tab="tab-opencv" aria-selected="false">
+            OpenCV Cleaning <span class="tab-count" id="tab-count-opencv">0</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" data-tab="tab-matrix" aria-selected="false">
+            Similarity Matrix
+          </button>
+        </div>
+
+        <div id="tab-matches" class="tab-panel active">
+          <div id="comparisons-list" class="comparisons-list"></div>
+        </div>
+
+        <div id="tab-pages" class="tab-panel hidden">
+          <div id="documents-inspector" class="documents-inspector"></div>
+        </div>
+
+        <div id="tab-opencv" class="tab-panel hidden">
+          <div id="opencv-grid" class="opencv-grid"></div>
+        </div>
+
+        <div id="tab-matrix" class="tab-panel hidden">
+          <div class="matrix-scroll" id="matrix-container"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -119,13 +119,15 @@ def test_logo_rejection_and_siamese_separation():
     assert res.verdict == "MISMATCH"
     assert res.match_score < 50.0
 
-    # Also verify RT-DETR aspect filter rejects a square icon on a page
+    # Also verify square dense logo icons are rejected by the ink+aspect filter
     page_bgr = np.full((1200, 1000, 3), 255, dtype=np.uint8)
     lh, lw = logo_bgr.shape[:2]
     page_bgr[300 : 300 + lh, 300 : 300 + lw] = logo_bgr
     dets, _ = pipeline.rtdetr_detector.detect(page_bgr, conf=0.50, allow_fallback=False)
     for d in dets:
-        bx1, by1, bx2, by2 = d.bbox
-        assert (bx2 - bx1) / max(1, (by2 - by1)) >= 1.15 or d.confidence >= 0.65
+        pre = pipeline.opencv_preprocessor.preprocess_from_page(page_bgr, d.bbox)
+        ink_pct = float(pre.metrics.get("ink_density_pct", 0.0))
+        aspect = float(pre.metrics.get("aspect_ratio", 1.0))
+        assert not (0.85 <= aspect <= 1.18 and ink_pct > 20.0 and d.confidence < 0.75)
 
 

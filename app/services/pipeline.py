@@ -177,6 +177,7 @@ class SignatureMatchingPipeline:
                     page.image_bgr,
                     conf=detector_conf,
                     allow_fallback=allow_fallback,
+                    source_type=page.source_type,
                 )
                 page_sigs = []
 
@@ -184,10 +185,14 @@ class SignatureMatchingPipeline:
                     pre = self.opencv_preprocessor.preprocess_from_page(
                         page.image_bgr, det.bbox
                     )
-                    # Reject solid filled photos/stamps (>42% ink) or blank regions (<0.8% ink)
+                    # Reject solid filled photos/stamps/square icons or blank regions
                     ink_pct = float(pre.metrics.get("ink_density_pct", 0.0))
-                    if det.detection_method == "rtdetr" and (ink_pct > 42.0 or ink_pct < 0.8):
-                        continue
+                    aspect = float(pre.metrics.get("aspect_ratio", 1.0))
+                    if det.detection_method == "rtdetr":
+                        if ink_pct > 42.0 or ink_pct < 0.8:
+                            continue
+                        if 0.85 <= aspect <= 1.18 and ink_pct > 20.0 and det.confidence < 0.75:
+                            continue
 
                     sig_counter_in_doc += 1
                     sig_id = f"doc{doc_idx + 1}_p{page.page_index}_s{sig_counter_in_doc}"

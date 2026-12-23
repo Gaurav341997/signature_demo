@@ -76,6 +76,7 @@ class RTDETRSignatureDetector:
         conf: float = DEFAULT_DETECTOR_CONF,
         iou: float = DEFAULT_DETECTOR_IOU,
         allow_fallback: bool = False,
+        source_type: str = "pdf",
     ) -> Tuple[List[SignatureDetection], np.ndarray]:
         """Run Apache-2.0 RT-DETR inference on a page image and return NMS-filtered detections."""
         model, processor = self.ensure_loaded()
@@ -85,6 +86,37 @@ class RTDETRSignatureDetector:
 
         inputs = processor(images=pil_img, return_tensors="pt").to(self.device)
         outputs = model(**inputs)
+
+        detections = self._postprocess_outputs(
+            outputs, processor, model, h, w, conf=conf, iou=iou
+        )
+
+        # On standalone uploaded images, retry post-processing at lower conf before falling back
+        if not detections and source_type == "image" and conf > 0.20:
+            detections = self._postprocess_outputs(
+                outputs, processor, model, h, w, conf=0.20, iou=iou
+            )
+
+        detections.sort(key=lambda d: (d.bbox[1], d.bbox[0]))
+
+        if not detections and allow_fallback:
+            fallback = self._fallback_ink_region(image_bgr, source_type=source_type)
+            if fallback is not None:
+                detections.append(fallback)
+
+        annotated = self._draw_annotations(image_bgr, detections)
+        return detections, annotated
+
+    def _postprocess_outputs(
+        self,
+        outputs,
+        processor: RTDetrImageProcessor,
+        model: RTDetrForObjectDetection,
+        h: int,
+        w: int,
+        conf: float,
+        iou: float,
+    ) -> List[SignatureDetection]:
         results = processor.post_process_object_detection(
             outputs,
             target_sizes=torch.tensor([(h, w)], device=self.device),
@@ -109,11 +141,6 @@ class RTDETRSignatureDetector:
                 continue
 
             score = float(score_t.cpu().item())
-            aspect = bw / max(1.0, float(bh))
-            # Reject square/vertical non-signature logos/icons unless confidence is high
-            if aspect < 1.15 and score < 0.70:
-                continue
-
             cls_id = int(label_t.cpu().item())
             label = str(model.config.id2label.get(cls_id, "signature"))
             raw_boxes.append([float(x1), float(y1), float(bw), float(bh)])
@@ -139,17 +166,7 @@ class RTDETRSignatureDetector:
                     )
                 )
 
-        # Suppress lower-confidence outer boxes that enclose >=75% of a tighter inner detection
-        detections = self._suppress_contained_boxes(detections, ios_threshold=0.75)
-        detections.sort(key=lambda d: (d.bbox[1], d.bbox[0]))
-
-        if not detections and allow_fallback:
-            fallback = self._fallback_ink_region(image_bgr)
-            if fallback is not None:
-                detections.append(fallback)
-
-        annotated = self._draw_annotations(image_bgr, detections)
-        return detections, annotated
+        return self._suppress_contained_boxes(detections, ios_threshold=0.75)
 
     @staticmethod
     def _suppress_contained_boxes(
@@ -179,15 +196,18 @@ class RTDETRSignatureDetector:
         return kept
 
     def _fallback_ink_region(
-        self, image_bgr: np.ndarray
+        self, image_bgr: np.ndarray, source_type: str = "pdf"
     ) -> SignatureDetection | None:
-        """Fallback ONLY for tightly cropped signature snippets (never full-page documents)."""
+        """Fallback for standalone signature photos/snippets when RT-DETR finds 0 boxes."""
         h, w = image_bgr.shape[:2]
-        if max(h, w) > 950:
+        if source_type != "image" and max(h, w) > 950:
             return None
         gray = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY)
+        bg_k = max(21, (min(h, w) // 8) | 1)
+        bg = cv2.morphologyEx(gray, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (bg_k, bg_k)))
+        norm = cv2.divide(gray, np.maximum(bg, 1), scale=255)
         _, thresh = cv2.threshold(
-            gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU
+            norm, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU
         )
         points = cv2.findNonZero(thresh)
         if points is None:

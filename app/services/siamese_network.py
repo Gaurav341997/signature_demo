@@ -39,14 +39,15 @@ class SignatureEncoder(nn.Module):
             backbone.layer4,
         )
         self.adapter = nn.Sequential(
-            nn.Conv2d(512, 256, kernel_size=3, padding=1, bias=False),
-            nn.BatchNorm2d(256),
+            nn.Conv2d(512, 64, kernel_size=3, padding=1, bias=False),
+            nn.BatchNorm2d(64),
             nn.GELU(),
         )
-        self.avg_pool = nn.AdaptiveAvgPool2d((1, 1))
-        self.max_pool = nn.AdaptiveMaxPool2d((1, 1))
+        # 2x4 spatial grid preserves left-to-right & top-to-bottom stroke layout
+        self.avg_pool = nn.AdaptiveAvgPool2d((2, 4))
+        self.max_pool = nn.AdaptiveMaxPool2d((2, 4))
         self.projection = nn.Sequential(
-            nn.Linear(512, 256),
+            nn.Linear(1024, 256),
             nn.BatchNorm1d(256),
             nn.GELU(),
             nn.Dropout(p=0.2),

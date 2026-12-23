@@ -81,9 +81,10 @@ class PDFProcessor:
     def _load_image(
         self, file_bytes: bytes, filename: str, dpi: int
     ) -> List[RenderedPage]:
-        # Try decoding via OpenCV first; fallback to PyMuPDF pixmap for exotic formats
+        # Decode preserving alpha so transparent PNGs composite onto white instead of black
         arr = np.frombuffer(file_bytes, dtype=np.uint8)
-        img_bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        raw = cv2.imdecode(arr, cv2.IMREAD_UNCHANGED)
+        img_bgr = self._normalize_channels_to_bgr(raw)
 
         if img_bgr is None:
             ext = Path(filename).suffix.lstrip(".").lower() or "png"
@@ -111,4 +112,16 @@ class PDFProcessor:
                 dpi=dpi,
             )
         ]
+
+    @staticmethod
+    def _normalize_channels_to_bgr(img: np.ndarray | None) -> np.ndarray | None:
+        if img is None:
+            return None
+        if img.ndim == 2:
+            return cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+        if img.shape[2] == 4:
+            alpha = img[:, :, 3:4].astype(np.float32) / 255.0
+            bgr = img[:, :, :3].astype(np.float32) * alpha + 255.0 * (1.0 - alpha)
+            return np.clip(bgr, 0, 255).astype(np.uint8)
+        return img
 

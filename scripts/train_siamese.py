@@ -371,10 +371,10 @@ def train_model(epochs: int = 6, batch_size: int = 64) -> None:
 
     print("Generating & caching ResNet-18 spatial features...", flush=True)
     tr_f1, tr_f2, tr_y = build_cached_pair_tensors(
-        stem, num_signers=180, samples_per_signer=6, num_pairs=2200, seed=42, device=device
+        stem, num_signers=150, samples_per_signer=5, num_pairs=1800, seed=42, device=device
     )
     va_f1, va_f2, va_y = build_cached_pair_tensors(
-        stem, num_signers=60, samples_per_signer=5, num_pairs=600, seed=999, device=device
+        stem, num_signers=50, samples_per_signer=4, num_pairs=500, seed=999, device=device
     )
     print(f"Cached features ready: train={len(tr_y)} pairs, val={len(va_y)} pairs", flush=True)
 
@@ -389,7 +389,7 @@ def train_model(epochs: int = 6, batch_size: int = 64) -> None:
     optimizer = torch.optim.AdamW(trainable_params, lr=8e-4, weight_decay=2e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
     bce_loss_fn = nn.BCEWithLogitsLoss()
-    cos_loss_fn = nn.CosineEmbeddingLoss(margin=0.12)
+    cos_loss_fn = nn.CosineEmbeddingLoss(margin=0.05)
 
     best_score = -1.0
     MODELS_DIR.mkdir(parents=True, exist_ok=True)

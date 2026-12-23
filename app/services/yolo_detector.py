@@ -65,7 +65,7 @@ class YOLOSignatureDetector:
         h, w = image_bgr.shape[:2]
 
         # Multi-scale inference improves recall across varied document DPIs & signature sizes
-        imgsz_list = [640, 1024] if max(h, w) >= 900 else [640]
+        imgsz_list = [640, 1024] if max(h, w) >= 450 else [640]
         raw_boxes: List[List[float]] = []
         raw_scores: List[float] = []
         raw_labels: List[str] = []

@@ -67,6 +67,9 @@ class OpenCVSignaturePreprocessor:
         min_speckle = max(4, (gray.shape[0] * gray.shape[1]) // 8000)
         clean_inv, component_count = self._remove_speckles(binary_inv, min_area=min_speckle)
 
+        # Suppress solid screenshot/border bars touching the outer edges (>80% solid dark across edge)
+        clean_inv = self._strip_solid_border_bars(clean_inv)
+
         # Tightly crop around the actual ink strokes
         tx1, ty1, tx2, ty2 = self._tight_ink_bbox(clean_inv)
         tight_inv = clean_inv[ty1:ty2, tx1:tx2]
@@ -144,6 +147,26 @@ class OpenCVSignaturePreprocessor:
         if kept == 0:
             return binary_inv, max(0, num_labels - 1)
         return cleaned, kept
+
+    @staticmethod
+    def _strip_solid_border_bars(binary_inv: np.ndarray) -> np.ndarray:
+        """Clear solid dark UI/screenshot bars flush against crop borders."""
+        out = binary_inv.copy()
+        h, w = out.shape[:2]
+        band = max(4, min(28, min(h, w) // 5))
+        # Top / bottom solid bars
+        for y in range(band):
+            if np.mean(out[y, :] > 0) > 0.78:
+                out[y, :] = 0
+            if np.mean(out[h - 1 - y, :] > 0) > 0.78:
+                out[h - 1 - y, :] = 0
+        # Left / right solid bars
+        for x in range(band):
+            if np.mean(out[:, x] > 0) > 0.78:
+                out[:, x] = 0
+            if np.mean(out[:, w - 1 - x] > 0) > 0.78:
+                out[:, w - 1 - x] = 0
+        return out
 
     @staticmethod
     def _tight_ink_bbox(binary_inv: np.ndarray) -> Tuple[int, int, int, int]:

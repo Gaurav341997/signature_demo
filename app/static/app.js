@@ -270,9 +270,21 @@ analyzeBtn.addEventListener("click", async () => {
       body: formData,
     });
 
-    const data = await res.json();
+    const rawText = await res.text();
+    let data;
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      if (res.status === 404 || !getApiBase()) {
+        throw new Error(
+          `Backend API endpoint returned HTTP ${res.status} (not JSON). Deploy the Docker backend and set its HTTPS URL under Advanced Settings → Backend API URL.`
+        );
+      }
+      throw new Error(`Unexpected server response (HTTP ${res.status}): ${rawText.slice(0, 120)}`);
+    }
+
     if (!res.ok) {
-      throw new Error(data.detail || "Analysis request failed.");
+      throw new Error(data.detail || `Analysis request failed (HTTP ${res.status}).`);
     }
 
     renderResults(data);

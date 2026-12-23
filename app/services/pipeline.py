@@ -8,15 +8,15 @@ import numpy as np
 import torch
 
 from app.config import (
+    DEFAULT_DETECTOR_CONF,
     DEFAULT_MATCH_THRESHOLD,
     DEFAULT_PDF_DPI,
     DEFAULT_REVIEW_THRESHOLD,
-    DEFAULT_YOLO_CONF,
 )
 from app.services.opencv_preprocessor import OpenCVSignaturePreprocessor
 from app.services.pdf_processor import PDFProcessor
+from app.services.rtdetr_detector import RTDETRSignatureDetector
 from app.services.siamese_network import SiameseSignatureMatcher
-from app.services.yolo_detector import YOLOSignatureDetector
 
 
 def encode_image_data_url(
@@ -50,7 +50,7 @@ class ExtractedSignatureRecord:
     page_index: int
     sig_index_in_doc: int
     bbox: Tuple[int, int, int, int]
-    yolo_confidence: float
+    detector_confidence: float
     detection_method: str
     raw_crop_url: str
     binary_ink_url: str
@@ -66,7 +66,7 @@ class ExtractedSignatureRecord:
             "page_index": self.page_index,
             "sig_index_in_doc": self.sig_index_in_doc,
             "bbox": list(self.bbox),
-            "yolo_confidence": round(self.yolo_confidence * 100.0, 2),
+            "detector_confidence": round(self.detector_confidence * 100.0, 2),
             "detection_method": self.detection_method,
             "raw_crop_url": self.raw_crop_url,
             "binary_ink_url": self.binary_ink_url,
@@ -114,26 +114,28 @@ def _cluster_signatures(
 
 
 class SignatureMatchingPipeline:
-    """Stateless end-to-end signature extraction & Siamese matching pipeline (no DB required)."""
+    """Stateless end-to-end signature extraction & Siamese matching pipeline (Apache-2.0 / MIT / BSD)."""
 
     def __init__(self):
         self.pdf_processor = PDFProcessor(default_dpi=DEFAULT_PDF_DPI)
-        self.yolo_detector = YOLOSignatureDetector()
+        self.rtdetr_detector = RTDETRSignatureDetector()
         self.opencv_preprocessor = OpenCVSignaturePreprocessor()
         self.siamese_matcher = SiameseSignatureMatcher()
 
     def warmup(self) -> None:
-        self.yolo_detector.ensure_loaded()
+        self.rtdetr_detector.ensure_loaded()
         self.siamese_matcher.ensure_loaded()
 
     def status(self) -> Dict[str, Any]:
         return {
             "database_required": False,
             "stateless_mode": True,
+            "license_profile": "Apache-2.0 / BSD / MIT (Bank-Safe)",
+            "detector_architecture": "RT-DETR (PekingU/rtdetr_r18vd)",
             "pymupdf_ready": True,
             "opencv_ready": True,
-            "yolo_model_loaded": self.yolo_detector.is_loaded,
-            "yolo_weights_present": self.yolo_detector.model_path.exists(),
+            "rtdetr_model_loaded": self.rtdetr_detector.is_loaded,
+            "rtdetr_weights_present": self.rtdetr_detector.model_dir.exists(),
             "siamese_model_loaded": self.siamese_matcher.is_loaded,
             "siamese_weights_trained": self.siamese_matcher.model_path.exists(),
             "device": str(self.siamese_matcher.device),
@@ -143,13 +145,13 @@ class SignatureMatchingPipeline:
         self,
         files: List[Tuple[str, bytes]],
         dpi: int = DEFAULT_PDF_DPI,
-        yolo_conf: float = DEFAULT_YOLO_CONF,
+        detector_conf: float = DEFAULT_DETECTOR_CONF,
         match_threshold: float = DEFAULT_MATCH_THRESHOLD,
         review_threshold: float = DEFAULT_REVIEW_THRESHOLD,
         comparison_mode: str = "all_pairs",
         allow_fallback: bool = True,
     ) -> Dict[str, Any]:
-        """Process 1+ uploaded docs -> PyMuPDF -> YOLO -> OpenCV -> PyTorch Siamese."""
+        """Process 1+ uploaded docs -> PyMuPDF -> RT-DETR -> OpenCV -> PyTorch Siamese."""
         if len(files) < 1:
             raise ValueError("Please upload at least 1 document.")
         if comparison_mode == "cross_doc_only" and len(files) < 2:
@@ -171,9 +173,9 @@ class SignatureMatchingPipeline:
             sig_counter_in_doc = 0
 
             for page in pages:
-                detections, annotated_bgr = self.yolo_detector.detect(
+                detections, annotated_bgr = self.rtdetr_detector.detect(
                     page.image_bgr,
-                    conf=yolo_conf,
+                    conf=detector_conf,
                     allow_fallback=allow_fallback,
                 )
                 page_sigs = []
@@ -184,7 +186,7 @@ class SignatureMatchingPipeline:
                     )
                     # Reject solid filled photos/stamps (>42% ink) or blank regions (<0.8% ink)
                     ink_pct = float(pre.metrics.get("ink_density_pct", 0.0))
-                    if det.detection_method == "yolo" and (ink_pct > 42.0 or ink_pct < 0.8):
+                    if det.detection_method == "rtdetr" and (ink_pct > 42.0 or ink_pct < 0.8):
                         continue
 
                     sig_counter_in_doc += 1
@@ -198,7 +200,7 @@ class SignatureMatchingPipeline:
                         page_index=page.page_index,
                         sig_index_in_doc=sig_counter_in_doc,
                         bbox=det.bbox,
-                        yolo_confidence=det.confidence,
+                        detector_confidence=det.confidence,
                         detection_method=det.detection_method,
                         raw_crop_url=encode_image_data_url(pre.raw_crop_bgr, ".png", max_dim=360),
                         binary_ink_url=encode_image_data_url(pre.binary_ink, ".png", max_dim=360),
@@ -308,7 +310,8 @@ class SignatureMatchingPipeline:
         return {
             "config": {
                 "dpi": dpi,
-                "yolo_conf": yolo_conf,
+                "detector_conf": detector_conf,
+                "detector_architecture": "RT-DETR (Apache-2.0)",
                 "match_threshold": match_threshold,
                 "review_threshold": review_threshold,
                 "comparison_mode": comparison_mode,

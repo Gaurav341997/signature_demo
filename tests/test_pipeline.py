@@ -17,15 +17,15 @@ def test_demo_docs_full_pipeline():
 
     pipeline = SignatureMatchingPipeline()
     files = [(p.name, p.read_bytes()) for p in demo_paths]
-    result = pipeline.analyze_documents(files=files, dpi=200, yolo_conf=0.20)
+    result = pipeline.analyze_documents(files=files, dpi=200, detector_conf=0.50)
 
     assert result["config"]["database_used"] is False
     assert result["summary"]["total_documents"] == 3
     assert result["summary"]["total_signatures_detected"] >= 3
 
-    # Check YOLO detected signatures on all 3 demo PDFs
-    yolo_sigs = [s for s in result["signatures"] if s["detection_method"] == "yolo"]
-    assert len(yolo_sigs) == 3, f"Expected 3 YOLO detections on demo PDFs, got: {result['signatures']}"
+    # Check RT-DETR detected signatures on all 3 demo PDFs
+    rtdetr_sigs = [s for s in result["signatures"] if s["detection_method"] == "rtdetr"]
+    assert len(rtdetr_sigs) == 3, f"Expected 3 RT-DETR detections on demo PDFs, got: {result['signatures']}"
 
     # Verify Alice vs Alice scores higher than Alice vs Bob
     alice_alice = [
@@ -69,7 +69,7 @@ def test_fastapi_endpoints():
     r_single = client.post(
         "/api/analyze",
         files=[("files", (multi_pdf.name, multi_pdf.read_bytes(), "application/pdf"))],
-        data={"dpi": "200", "yolo_conf": "0.20", "match_threshold": "70", "comparison_mode": "all_pairs"},
+        data={"dpi": "200", "detector_conf": "0.50", "match_threshold": "70", "comparison_mode": "all_pairs"},
     )
     assert r_single.status_code == 200
     s_body = r_single.json()
@@ -88,7 +88,7 @@ def test_fastapi_endpoints():
             ("files", (demo_paths[1].name, demo_paths[1].read_bytes(), "application/pdf")),
             ("files", (demo_paths[2].name, demo_paths[2].read_bytes(), "application/pdf")),
         ],
-        data={"dpi": "200", "yolo_conf": "0.20", "match_threshold": "70"},
+        data={"dpi": "200", "detector_conf": "0.50", "match_threshold": "70"},
     )
     assert r_ok.status_code == 200
     body = r_ok.json()
@@ -119,11 +119,11 @@ def test_logo_rejection_and_siamese_separation():
     assert res.verdict == "MISMATCH"
     assert res.match_score < 50.0
 
-    # Also verify YOLO aspect filter rejects a square icon on a page
+    # Also verify RT-DETR aspect filter rejects a square icon on a page
     page_bgr = np.full((1200, 1000, 3), 255, dtype=np.uint8)
     lh, lw = logo_bgr.shape[:2]
     page_bgr[300 : 300 + lh, 300 : 300 + lw] = logo_bgr
-    dets, _ = pipeline.yolo_detector.detect(page_bgr, conf=0.35, allow_fallback=False)
+    dets, _ = pipeline.rtdetr_detector.detect(page_bgr, conf=0.50, allow_fallback=False)
     for d in dets:
         bx1, by1, bx2, by2 = d.bbox
         assert (bx2 - bx1) / max(1, (by2 - by1)) >= 1.15 or d.confidence >= 0.65

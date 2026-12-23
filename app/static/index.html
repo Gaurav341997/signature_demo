@@ -92,8 +92,8 @@
           </div>
 
           <div class="field">
-            <label for="yolo-conf">YOLO Detection Sensitivity (<span id="yolo-conf-val">0.25</span>)</label>
-            <input type="range" id="yolo-conf" min="0.10" max="0.80" step="0.05" value="0.25" />
+            <label for="detector-conf">RT-DETR Detection Sensitivity (<span id="detector-conf-val">0.50</span>)</label>
+            <input type="range" id="detector-conf" min="0.15" max="0.85" step="0.05" value="0.50" />
           </div>
 
           <div class="field">
@@ -109,13 +109,13 @@
 
         <label class="checkbox-label">
           <input type="checkbox" id="allow-fallback" checked />
-          <span>Fallback to OpenCV ink crop if YOLO detects 0 boxes on a small pre-cropped signature image</span>
+          <span>Fallback to OpenCV ink crop if RT-DETR detects 0 boxes on a small pre-cropped signature image</span>
         </label>
       </details>
 
       <div class="actions-bar">
         <div class="pipeline-mini">
-          <span>PyMuPDF</span> → <span>YOLO</span> → <span>OpenCV</span> → <span>PyTorch Siamese</span>
+          <span>PyMuPDF</span> → <span>RT-DETR (Apache-2.0)</span> → <span>OpenCV</span> → <span>PyTorch Siamese</span>
         </div>
         <button type="button" class="btn btn-primary" id="analyze-btn" disabled>
           <span class="btn-text">Compare Signatures</span>
@@ -142,7 +142,7 @@
             Pairwise Matches <span class="tab-count" id="tab-count-matches">0</span>
           </button>
           <button type="button" class="tab-btn" role="tab" data-tab="tab-pages" aria-selected="false">
-            YOLO Page Boxes <span class="tab-count" id="tab-count-pages">0</span>
+            RT-DETR Page Boxes <span class="tab-count" id="tab-count-pages">0</span>
           </button>
           <button type="button" class="tab-btn" role="tab" data-tab="tab-opencv" aria-selected="false">
             OpenCV Cleaning <span class="tab-count" id="tab-count-opencv">0</span>

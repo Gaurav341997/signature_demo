@@ -71,9 +71,10 @@ class SiameseSignatureNet(nn.Module):
         self.encoder = SignatureEncoder(
             embedding_dim=embedding_dim, pretrained_backbone=pretrained_backbone
         )
-        # Learnable calibration parameters mapping cosine similarity -> match probability
-        self.logit_scale = nn.Parameter(torch.tensor(8.0))
-        self.logit_bias = nn.Parameter(torch.tensor(-4.2))
+        # Bank-calibrated parameters mapping cosine similarity -> match probability
+        # (cos >= 0.86 -> >=70% MATCH, 0.80..0.86 -> REVIEW, <0.80 -> MISMATCH)
+        self.logit_scale = nn.Parameter(torch.tensor(12.0))
+        self.logit_bias = nn.Parameter(torch.tensor(-9.5))
 
     def forward_once(self, x: torch.Tensor) -> torch.Tensor:
         return self.encoder(x)

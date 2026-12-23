@@ -6,7 +6,7 @@ A standalone, zero-database web application for extracting and verifying handwri
 
 1. **Document Upload**: Upload 1 document containing multiple signatures, or 2–10 documents (`.pdf`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.tif`, `.tiff`, `.bmp`).
 2. **PDF Processing (`PyMuPDF` / `fitz`)**: Renders each PDF page at configurable DPI (default `200`) into BGR image matrices.
-3. **Automatic Signature Detection (`Ultralytics YOLO`)**: Uses `Alifgala/signature-detection-yolo` (`models/yolo_signature.pt`) with multi-scale NMS inference to automatically locate signature bounding boxes on every page.
+3. **Automatic Signature Detection (`RT-DETR` — Apache 2.0)**: Uses fine-tuned `PekingU/rtdetr_r18vd` (`models/rtdetr_signature/`) via Hugging Face `transformers` (no AGPL dependencies) to automatically locate signature bounding boxes on every page.
 4. **Extraction & Preprocessing (`OpenCV`)**: Crops detected regions, normalizes uneven paper illumination, denoises, binarizes ink via Otsu thresholding, removes speckles via connected components, trims tightly around ink strokes, and centers onto a `224×224` canvas.
 5. **Pairwise Verification (`PyTorch Siamese Neural Network`)**: Encodes each signature through a shared ResNet-18 twin encoder (`128-D` L2-normalized embedding) and computes calibrated match scores (`0–100%`), cosine similarity, Euclidean distance, and inferred signer clusters **without any registered signature database**.
 

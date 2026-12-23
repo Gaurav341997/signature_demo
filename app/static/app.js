@@ -15,8 +15,8 @@ const analyzeSpinner = document.getElementById("analyze-spinner");
 const errorBanner = document.getElementById("error-banner");
 const healthPill = document.getElementById("health-pill");
 
-const yoloConfInput = document.getElementById("yolo-conf");
-const yoloConfVal = document.getElementById("yolo-conf-val");
+const detectorConfInput = document.getElementById("detector-conf");
+const detectorConfVal = document.getElementById("detector-conf-val");
 const matchThresholdInput = document.getElementById("match-threshold");
 const matchThresholdVal = document.getElementById("match-threshold-val");
 const pdfDpiSelect = document.getElementById("pdf-dpi");
@@ -88,7 +88,7 @@ async function checkHealth() {
     if (!res.ok) throw new Error("Backend unreachable");
     const data = await res.json();
     const siameseTag = data.siamese_weights_trained ? "Siamese Ready" : "Pretrained Backbone";
-    healthPill.textContent = `YOLO + ${siameseTag} (${data.device.toUpperCase()})`;
+    healthPill.textContent = `RT-DETR + ${siameseTag} (${data.device.toUpperCase()})`;
   } catch {
     healthPill.textContent = "Set Backend URL in Settings";
   }
@@ -195,8 +195,8 @@ clearFilesBtn.addEventListener("click", () => {
 
 comparisonModeSelect.addEventListener("change", renderFileQueue);
 
-yoloConfInput.addEventListener("input", () => {
-  yoloConfVal.textContent = Number(yoloConfInput.value).toFixed(2);
+detectorConfInput.addEventListener("input", () => {
+  detectorConfVal.textContent = Number(detectorConfInput.value).toFixed(2);
 });
 
 matchThresholdInput.addEventListener("input", () => {
@@ -260,7 +260,7 @@ analyzeBtn.addEventListener("click", async () => {
     const formData = new FormData();
     state.files.forEach((f) => formData.append("files", f));
     formData.append("dpi", pdfDpiSelect.value);
-    formData.append("yolo_conf", yoloConfInput.value);
+    formData.append("detector_conf", detectorConfInput.value);
     formData.append("match_threshold", matchThresholdInput.value);
     formData.append("comparison_mode", comparisonModeSelect.value);
     formData.append("allow_fallback", allowFallbackCheckbox.checked ? "true" : "false");
@@ -399,7 +399,7 @@ function renderResults(data) {
           <div class="pair-sig-info">
             <strong>Doc ${sigA.doc_index + 1}: ${escapeHtml(sigA.doc_name)}</strong>
             <small>Page ${sigA.page_index} · Signature #${sigA.sig_index_in_doc}</small>
-            <small>YOLO: ${sigA.detection_method === "yolo" ? sigA.yolo_confidence + "%" : "Fallback"}</small>
+            <small>RT-DETR: ${sigA.detection_method === "rtdetr" ? sigA.detector_confidence + "%" : "Fallback"}</small>
           </div>
         </div>
 
@@ -419,7 +419,7 @@ function renderResults(data) {
           <div class="pair-sig-info">
             <strong>Doc ${sigB.doc_index + 1}: ${escapeHtml(sigB.doc_name)}</strong>
             <small>Page ${sigB.page_index} · Signature #${sigB.sig_index_in_doc}</small>
-            <small>YOLO: ${sigB.detection_method === "yolo" ? sigB.yolo_confidence + "%" : "Fallback"}</small>
+            <small>RT-DETR: ${sigB.detection_method === "rtdetr" ? sigB.detector_confidence + "%" : "Fallback"}</small>
           </div>
         </div>
       `;
@@ -466,7 +466,7 @@ function renderResults(data) {
       card.innerHTML = `
         <div class="opencv-card-head">
           <strong>D${sig.doc_index + 1}-P${sig.page_index}#${sig.sig_index_in_doc} (${escapeHtml(sig.doc_name)})</strong>
-          <span class="pill">${sig.detection_method === "yolo" ? "YOLO " + sig.yolo_confidence + "%" : "Fallback"}</span>
+          <span class="pill">${sig.detection_method === "rtdetr" ? "RT-DETR " + sig.detector_confidence + "%" : "Fallback"}</span>
         </div>
         <div class="opencv-stages">
           <div class="opencv-stage">

@@ -8,10 +8,10 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import (
+    DEFAULT_DETECTOR_CONF,
     DEFAULT_MATCH_THRESHOLD,
     DEFAULT_PDF_DPI,
     DEFAULT_REVIEW_THRESHOLD,
-    DEFAULT_YOLO_CONF,
     DEMO_DIR,
     MAX_FILE_SIZE_MB,
     MAX_UPLOAD_FILES,
@@ -34,7 +34,7 @@ app = FastAPI(
     title="SigMatch AI — Standalone Signature Matching App",
     description=(
         "Multi-document signature extraction and pairwise verification using "
-        "PyMuPDF, YOLO, OpenCV, and a PyTorch Siamese Neural Network without any signature database."
+        "PyMuPDF, Apache-2.0 RT-DETR, OpenCV, and a PyTorch Siamese Neural Network without any signature database."
     ),
     version="1.0.0",
     lifespan=lifespan,
@@ -104,12 +104,14 @@ async def get_demo_doc(filename: str):
 async def analyze_documents(
     files: List[UploadFile] = File(...),
     dpi: int = Form(DEFAULT_PDF_DPI),
-    yolo_conf: float = Form(DEFAULT_YOLO_CONF),
+    detector_conf: float | None = Form(None),
+    yolo_conf: float | None = Form(None),
     match_threshold: float = Form(DEFAULT_MATCH_THRESHOLD),
     review_threshold: float = Form(DEFAULT_REVIEW_THRESHOLD),
     comparison_mode: str = Form("all_pairs"),
     allow_fallback: bool = Form(True),
 ):
+    conf = detector_conf if detector_conf is not None else (yolo_conf if yolo_conf is not None else DEFAULT_DETECTOR_CONF)
     if len(files) < 1:
         raise HTTPException(
             status_code=400,
@@ -122,9 +124,9 @@ async def analyze_documents(
         )
     if dpi < 72 or dpi > 400:
         raise HTTPException(status_code=400, detail="DPI must be between 72 and 400.")
-    if not (0.05 <= yolo_conf <= 0.95):
+    if not (0.05 <= conf <= 0.95):
         raise HTTPException(
-            status_code=400, detail="YOLO confidence must be between 0.05 and 0.95."
+            status_code=400, detail="Detector confidence must be between 0.05 and 0.95."
         )
     if comparison_mode not in {"all_pairs", "cross_doc_only", "reference_first"}:
         raise HTTPException(
@@ -164,7 +166,7 @@ async def analyze_documents(
         result = pipeline.analyze_documents(
             files=loaded_files,
             dpi=dpi,
-            yolo_conf=yolo_conf,
+            detector_conf=conf,
             match_threshold=match_threshold,
             review_threshold=min(review_threshold, match_threshold - 1.0),
             comparison_mode=comparison_mode,

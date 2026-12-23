@@ -1,8 +1,12 @@
-"""Train and calibrate the PyTorch SiameseSignatureNet on synthetic handwritten signatures.
+"""Train and calibrate the PyTorch SiameseSignatureNet on realistic handwritten & cursive signatures.
 
-Precomputes frozen ResNet-18 early-stem features (conv1..layer3) once, then trains
-layer4, the Avg+Max dual-pool projection head, and similarity calibration parameters
-with CosineEmbeddingLoss + BCEWithLogitsLoss in ~25 seconds on CPU.
+Combines:
+1. Cursive/handwriting-font signatures (with underlines, flourishes, slant, elastic jitter,
+   and clean-white vs. noisy-gray scanned paper domain variations)
+2. Freehand Catmull-Rom spline signatures
+3. Non-signature geometric logos/icons/seals as hard negative pairs
+Precomputes frozen ResNet-18 spatial features once, then trains the spatial adapter,
+dual-pool projection head, and similarity calibration parameters.
 """
 
 from pathlib import Path
@@ -12,6 +16,7 @@ from typing import List, Tuple
 
 import cv2
 import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -24,6 +29,26 @@ from app.config import MODELS_DIR, SIAMESE_MODEL_PATH
 from app.services.opencv_preprocessor import OpenCVSignaturePreprocessor
 from app.services.siamese_network import SiameseSignatureMatcher, SiameseSignatureNet
 
+WINDOWS_FONTS_DIR = Path("C:/Windows/Fonts")
+SCRIPT_FONT_NAMES = [
+    "BRUSHSCI.TTF",
+    "FRSCRIPT.TTF",
+    "SCRIPTBL.TTF",
+    "Inkfree.ttf",
+    "segoesc.ttf",
+    "segoescb.ttf",
+    "segoepr.ttf",
+    "segoeprb.ttf",
+    "Gabriola.ttf",
+]
+
+SYLLABLES = [
+    "al", "an", "ar", "av", "ba", "ch", "da", "de", "el", "en", "er",
+    "ga", "gu", "ha", "in", "ja", "ka", "ke", "ku", "la", "li", "ma",
+    "me", "mi", "na", "ni", "pa", "pr", "ra", "ri", "ro", "sa", "sh",
+    "si", "so", "ta", "ti", "va", "ve", "vi", "ya",
+]
+
 
 def set_seed(seed: int = 42) -> None:
     random.seed(seed)
@@ -31,15 +56,99 @@ def set_seed(seed: int = 42) -> None:
     torch.manual_seed(seed)
 
 
+def _available_script_fonts() -> List[Path]:
+    found = [WINDOWS_FONTS_DIR / name for name in SCRIPT_FONT_NAMES if (WINDOWS_FONTS_DIR / name).exists()]
+    return found
+
+
+def _random_name(rng: np.random.Generator) -> str:
+    first_len = int(rng.integers(2, 4))
+    first = "".join(rng.choice(SYLLABLES, size=first_len)).capitalize()
+    if rng.random() < 0.45:
+        initial = chr(int(rng.integers(65, 91)))
+        return f"{initial}. {first}"
+    if rng.random() < 0.35:
+        last = "".join(rng.choice(SYLLABLES, size=2)).capitalize()
+        return f"{first} {last}"
+    return first
+
+
+class ScriptNamePrototype:
+    """Generates realistic cursive/handwritten name signatures using script fonts + distortions."""
+
+    def __init__(self, rng: np.random.Generator, font_paths: List[Path]):
+        self.text = _random_name(rng)
+        self.font_path = str(font_paths[int(rng.integers(0, len(font_paths)))])
+        self.font_size = int(rng.integers(58, 92))
+        self.has_underline = bool(rng.random() < 0.45)
+        self.underline_thick = int(rng.integers(2, 6))
+        self.slant = float(rng.uniform(-0.22, 0.22))
+        self.ink_color = (
+            (int(rng.integers(15, 55)), int(rng.integers(15, 55)), int(rng.integers(110, 195)))
+            if rng.random() < 0.50
+            else (int(rng.integers(15, 45)), int(rng.integers(15, 45)), int(rng.integers(15, 45)))
+        )
+
+    def render(self, rng: np.random.Generator, forge_perturb: float = 0.0) -> np.ndarray:
+        text = self.text
+        font_path = self.font_path
+        if forge_perturb > 0 and rng.random() < 0.5:
+            # Slightly altered spelling or different handwriting style for hard negatives
+            text = text[:-1] + chr(int(rng.integers(97, 123)))
+
+        font = ImageFont.truetype(font_path, int(self.font_size * rng.uniform(0.92, 1.08)))
+        dummy = Image.new("RGB", (800, 300), (255, 255, 255))
+        draw = ImageDraw.Draw(dummy)
+        bbox = draw.textbbox((0, 0), text, font=font)
+        tw = max(40, bbox[2] - bbox[0])
+        th = max(25, bbox[3] - bbox[1])
+
+        pad = 36
+        cw, ch = tw + 2 * pad, th + 2 * pad + 20
+        bg_val = int(rng.integers(175, 253)) if rng.random() < 0.45 else int(rng.integers(242, 255))
+        bg_rgb = (
+            max(0, bg_val - int(rng.integers(0, 8))),
+            max(0, bg_val - int(rng.integers(0, 5))),
+            bg_val,
+        )
+        pil_img = Image.new("RGB", (cw, ch), bg_rgb)
+        draw = ImageDraw.Draw(pil_img)
+        ink_rgb = (self.ink_color[2], self.ink_color[1], self.ink_color[0])
+        draw.text((pad - bbox[0], pad - bbox[1]), text, font=font, fill=ink_rgb)
+
+        img = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
+
+        if self.has_underline and (forge_perturb == 0.0 or rng.random() < 0.4):
+            y_u = int(pad + th + rng.integers(3, 12))
+            x1 = int(pad * 0.7)
+            x2 = int(cw - pad * 0.7)
+            cv2.line(img, (x1, y_u), (x2, y_u + int(rng.integers(-3, 4))), self.ink_color, self.underline_thick, cv2.LINE_AA)
+
+        # Apply natural slant + slight rotation + mild scale jitter
+        slant = self.slant + float(rng.normal(0, 0.03 if forge_perturb == 0 else 0.16))
+        angle = float(rng.uniform(-4.5, 4.5))
+        M = cv2.getRotationMatrix2D((cw / 2, ch / 2), angle, 1.0)
+        M[0, 1] += slant * 0.25
+        img = cv2.warpAffine(img, M, (cw, ch), borderMode=cv2.BORDER_CONSTANT, borderValue=(bg_rgb[2], bg_rgb[1], bg_rgb[0]))
+
+        # Random stroke thickness jitter (dilate/erode ink slightly)
+        if rng.random() < 0.35:
+            k = np.ones((2, 2), np.uint8)
+            img = cv2.erode(img, k, iterations=1)
+
+        noise = rng.normal(0, float(rng.uniform(1.5, 6.0)), size=img.shape)
+        return np.clip(img.astype(np.float32) + noise, 0, 255).astype(np.uint8)
+
+
 class SignerPrototype:
-    """Parametric handwritten signature generator for a unique synthetic signer."""
+    """Parametric freehand cursive signature generator."""
 
     def __init__(self, rng: np.random.Generator):
         self.num_strokes = int(rng.integers(1, 5))
         self.slant = float(rng.uniform(-0.35, 0.35))
-        self.aspect_w = float(rng.uniform(160, 380))
-        self.aspect_h = float(rng.uniform(75, 165))
-        self.base_thickness = float(rng.uniform(2.0, 5.0))
+        self.aspect_w = float(rng.uniform(180, 380))
+        self.aspect_h = float(rng.uniform(75, 160))
+        self.base_thickness = float(rng.uniform(2.0, 4.8))
         self.has_underline = bool(rng.random() < 0.35)
         self.has_doc_baseline = bool(rng.random() < 0.35)
         self.ink_color = (
@@ -70,13 +179,12 @@ class SignerPrototype:
         pad = 28
         cw, ch = w + 2 * pad, h + 2 * pad
 
-        bg_val = int(rng.integers(238, 254))
+        bg_val = int(rng.integers(180, 253)) if rng.random() < 0.40 else int(rng.integers(240, 254))
         img = np.full((ch, cw, 3), bg_val, dtype=np.uint8)
 
-        # Optional faint printed document signature baseline
         if self.has_doc_baseline:
             by = int(pad + h * 0.86)
-            cv2.line(img, (pad // 2, by), (cw - pad // 2, by), (140, 145, 155), 1, cv2.LINE_AA)
+            cv2.line(img, (pad // 2, by), (cw - pad // 2, by), (120, 125, 135), 1, cv2.LINE_AA)
 
         jitter = 0.020 if forge_perturb == 0.0 else forge_perturb
         slant = self.slant + float(rng.normal(0, 0.03 if forge_perturb == 0 else 0.20))
@@ -108,10 +216,8 @@ class SignerPrototype:
 
         angle = float(rng.uniform(-4.5, 4.5))
         M = cv2.getRotationMatrix2D((cw / 2, ch / 2), angle, 1.0)
-        img = cv2.warpAffine(
-            img, M, (cw, ch), borderMode=cv2.BORDER_CONSTANT, borderValue=(bg_val, bg_val, bg_val)
-        )
-        noise = rng.normal(0, 2.5, size=img.shape)
+        img = cv2.warpAffine(img, M, (cw, ch), borderMode=cv2.BORDER_CONSTANT, borderValue=(bg_val, bg_val, bg_val))
+        noise = rng.normal(0, float(rng.uniform(2.0, 5.5)), size=img.shape)
         return np.clip(img.astype(np.float32) + noise, 0, 255).astype(np.uint8)
 
     @staticmethod
@@ -137,9 +243,46 @@ class SignerPrototype:
         return np.array(curve, dtype=np.float32)
 
 
+def _render_non_signature_logo(rng: np.random.Generator) -> np.ndarray:
+    """Render geometric icons, emblems, scales, stamps, and frames as hard negatives."""
+    w, h = int(rng.integers(140, 240)), int(rng.integers(120, 220))
+    bg = int(rng.integers(170, 250))
+    img = np.full((h, w, 3), bg, dtype=np.uint8)
+    col = (int(rng.integers(15, 50)), int(rng.integers(15, 50)), int(rng.integers(15, 50)))
+    kind = int(rng.integers(0, 4))
+    cx, cy = w // 2, h // 2
+
+    if kind == 0:
+        # Scales / balance icon
+        cv2.line(img, (cx, 20), (cx, h - 25), col, 5)
+        cv2.line(img, (cx - 45, h - 25), (cx + 45, h - 25), col, 6)
+        cv2.line(img, (30, 45), (w - 30, 45), col, 4)
+        for sx in (36, w - 36):
+            cv2.line(img, (sx, 45), (sx - 20, 95), col, 2)
+            cv2.line(img, (sx, 45), (sx + 20, 95), col, 2)
+            cv2.ellipse(img, (sx, 95), (22, 10), 0, 0, 180, col, -1)
+    elif kind == 1:
+        # Stamp / seal circles
+        cv2.circle(img, (cx, cy), min(w, h) // 3, col, 4)
+        cv2.circle(img, (cx, cy), min(w, h) // 5, col, 2)
+        cv2.line(img, (20, cy), (w - 20, cy), col, 3)
+    elif kind == 2:
+        # Geometric emblem / shield
+        pts = np.array([[cx, 20], [w - 30, 45], [w - 40, h - 35], [cx, h - 18], [40, h - 35], [30, 45]])
+        cv2.polylines(img, [pts], True, col, 4)
+        cv2.rectangle(img, (cx - 20, cy - 20), (cx + 20, cy + 20), col, -1)
+    else:
+        # Boxed grid / barcode-like graphic
+        for x in range(25, w - 25, 14):
+            cv2.line(img, (x, 25), (x, h - 25), col, int(rng.integers(2, 6)))
+        cv2.line(img, (20, h - 25), (w - 20, h - 25), col, 5)
+
+    return img
+
+
 @torch.inference_mode()
 def build_cached_pair_tensors(
-    early_stem: nn.Module,
+    stem: nn.Module,
     num_signers: int,
     samples_per_signer: int,
     num_pairs: int,
@@ -148,13 +291,17 @@ def build_cached_pair_tensors(
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     rng = np.random.default_rng(seed)
     preprocessor = OpenCVSignaturePreprocessor()
+    font_paths = _available_script_fonts()
 
     all_images: List[torch.Tensor] = []
     signer_slices: List[Tuple[int, int]] = []
     forgery_indices: List[List[int]] = []
+    logo_indices: List[int] = []
 
-    for _ in range(num_signers):
-        proto = SignerPrototype(rng)
+    for s_idx in range(num_signers):
+        use_font = bool(font_paths) and (s_idx % 2 == 0)
+        proto = ScriptNamePrototype(rng, font_paths) if use_font else SignerPrototype(rng)
+
         start = len(all_images)
         for _ in range(samples_per_signer):
             pre = preprocessor.preprocess_crop(proto.render(rng, forge_perturb=0.0))
@@ -171,12 +318,18 @@ def build_cached_pair_tensors(
             )
         forgery_indices.append(f_idxs)
 
-    # Precompute stem[:7] (conv1..layer3) features in batches
+    for _ in range(36):
+        pre_logo = preprocessor.preprocess_crop(_render_non_signature_logo(rng))
+        logo_indices.append(len(all_images))
+        all_images.append(
+            SiameseSignatureMatcher.canvas_to_tensor(pre_logo.siamese_canvas).squeeze(0)
+        )
+
     img_batch = torch.stack(all_images, dim=0)
     feats_list = []
     for i in range(0, len(img_batch), 64):
         chunk = img_batch[i : i + 64].to(device)
-        feats_list.append(early_stem(chunk).cpu())
+        feats_list.append(stem(chunk).cpu())
     cached_feats = torch.cat(feats_list, dim=0)
 
     idx1_list, idx2_list, labels = [], [], []
@@ -190,8 +343,11 @@ def build_cached_pair_tensors(
             labels.append(1.0)
         else:
             a = int(rng.integers(s1_start, s1_end))
-            if rng.random() < 0.25:
+            r_choice = rng.random()
+            if r_choice < 0.20:
                 b = int(rng.choice(forgery_indices[s1]))
+            elif r_choice < 0.35:
+                b = int(rng.choice(logo_indices))
             else:
                 s2 = (s1 + int(rng.integers(1, num_signers))) % num_signers
                 s2_start, s2_end = signer_slices[s2]
@@ -200,10 +356,7 @@ def build_cached_pair_tensors(
             idx2_list.append(b)
             labels.append(0.0)
 
-    f1 = cached_feats[idx1_list]
-    f2 = cached_feats[idx2_list]
-    y = torch.tensor(labels, dtype=torch.float32)
-    return f1, f2, y
+    return cached_feats[idx1_list], cached_feats[idx2_list], torch.tensor(labels, dtype=torch.float32)
 
 
 def train_model(epochs: int = 6, batch_size: int = 64) -> None:
@@ -213,13 +366,12 @@ def train_model(epochs: int = 6, batch_size: int = 64) -> None:
 
     model = SiameseSignatureNet(embedding_dim=128, pretrained_backbone=True).to(device)
     stem = model.encoder.stem.eval()
-
     for p in stem.parameters():
         p.requires_grad = False
 
     print("Generating & caching ResNet-18 spatial features...", flush=True)
     tr_f1, tr_f2, tr_y = build_cached_pair_tensors(
-        stem, num_signers=160, samples_per_signer=6, num_pairs=2000, seed=42, device=device
+        stem, num_signers=180, samples_per_signer=6, num_pairs=2200, seed=42, device=device
     )
     va_f1, va_f2, va_y = build_cached_pair_tensors(
         stem, num_signers=60, samples_per_signer=5, num_pairs=600, seed=999, device=device
@@ -237,7 +389,7 @@ def train_model(epochs: int = 6, batch_size: int = 64) -> None:
     optimizer = torch.optim.AdamW(trainable_params, lr=8e-4, weight_decay=2e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
     bce_loss_fn = nn.BCEWithLogitsLoss()
-    cos_loss_fn = nn.CosineEmbeddingLoss(margin=0.20)
+    cos_loss_fn = nn.CosineEmbeddingLoss(margin=0.12)
 
     best_score = -1.0
     MODELS_DIR.mkdir(parents=True, exist_ok=True)

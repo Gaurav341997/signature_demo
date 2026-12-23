@@ -96,3 +96,36 @@ def test_fastapi_endpoints():
     assert len(body["comparisons"]) >= 3
     assert len(body["similarity_matrix"]["scores"]) == body["summary"]["total_signatures_detected"]
 
+
+def test_logo_rejection_and_siamese_separation():
+    import cv2
+    import numpy as np
+    from scripts.train_siamese import _render_non_signature_logo
+
+    pipeline = SignatureMatchingPipeline()
+    pipeline.warmup()
+
+    # Direct Siamese check: logo vs signature must be MISMATCH
+    rng = np.random.default_rng(7)
+    logo_bgr = _render_non_signature_logo(rng)
+    # Create a dummy signature image
+    sig_bgr = np.full((150, 420, 3), 250, dtype=np.uint8)
+    pts = np.array([[40, 110], [80, 30], [110, 105], [160, 50], [210, 95], [270, 45], [350, 85]], np.int32)
+    cv2.polylines(sig_bgr, [pts], False, (20, 20, 30), 4, cv2.LINE_AA)
+
+    pre_logo = pipeline.opencv_preprocessor.preprocess_crop(logo_bgr).siamese_canvas
+    pre_sig = pipeline.opencv_preprocessor.preprocess_crop(sig_bgr).siamese_canvas
+    res = pipeline.siamese_matcher.compare_canvases(pre_sig, pre_logo)
+    assert res.verdict == "MISMATCH"
+    assert res.match_score < 50.0
+
+    # Also verify YOLO aspect filter rejects a square icon on a page
+    page_bgr = np.full((1200, 1000, 3), 255, dtype=np.uint8)
+    lh, lw = logo_bgr.shape[:2]
+    page_bgr[300 : 300 + lh, 300 : 300 + lw] = logo_bgr
+    dets, _ = pipeline.yolo_detector.detect(page_bgr, conf=0.35, allow_fallback=False)
+    for d in dets:
+        bx1, by1, bx2, by2 = d.bbox
+        assert (bx2 - bx1) / max(1, (by2 - by1)) >= 1.15 or d.confidence >= 0.65
+
+

@@ -43,7 +43,7 @@ class OpenCVSignaturePreprocessor:
         gray = cv2.cvtColor(raw_crop_bgr, cv2.COLOR_BGR2GRAY)
 
         # Illumination normalization via morphological background estimation
-        bg_kernel_size = max(15, (min(gray.shape[:2]) // 6) | 1)
+        bg_kernel_size = max(21, (min(gray.shape[:2]) // 5) | 1)
         bg_kernel = cv2.getStructuringElement(
             cv2.MORPH_ELLIPSE, (bg_kernel_size, bg_kernel_size)
         )
@@ -63,19 +63,29 @@ class OpenCVSignaturePreprocessor:
         if np.std(denoised) < 6.0:
             _, binary_inv = cv2.threshold(denoised, 235, 255, cv2.THRESH_BINARY_INV)
 
-        # Remove isolated 1-3px speckles via connected components
-        clean_inv, component_count = self._remove_speckles(binary_inv, min_area=4)
+        # Remove isolated speckles via connected components (scales gently with crop size)
+        min_speckle = max(4, (gray.shape[0] * gray.shape[1]) // 8000)
+        clean_inv, component_count = self._remove_speckles(binary_inv, min_area=min_speckle)
 
         # Tightly crop around the actual ink strokes
         tx1, ty1, tx2, ty2 = self._tight_ink_bbox(clean_inv)
         tight_inv = clean_inv[ty1:ty2, tx1:tx2]
         tight_gray = denoised[ty1:ty2, tx1:tx2]
 
-        # Preserve natural ink shading on pure white paper using dilated ink mask
+        # Normalize foreground ink darkness so faint gray/blue scans match crisp black pen strokes
+        ink_pixels = tight_gray[tight_inv > 0]
+        if ink_pixels.size > 0:
+            p_low = float(np.percentile(ink_pixels, 5))
+            denom = max(10.0, float(otsu_val) - p_low)
+            rescaled = np.clip((tight_gray.astype(np.float32) - p_low) * (180.0 / denom), 0, 210)
+        else:
+            rescaled = tight_gray.astype(np.float32)
+
+        # Preserve natural anti-aliased ink edges on pure white background
         soft_mask = cv2.dilate(
             tight_inv, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)), iterations=1
         )
-        clean_ink_gray = np.where(soft_mask > 0, tight_gray, 255).astype(np.uint8)
+        clean_ink_gray = np.where(soft_mask > 0, rescaled, 255.0).astype(np.uint8)
 
         # Build centered aspect-ratio-preserving canvas for Siamese Neural Network
         canvas_gray = self._fit_to_square_canvas(

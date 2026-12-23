@@ -179,11 +179,16 @@ class SignatureMatchingPipeline:
                 page_sigs = []
 
                 for det in detections:
-                    sig_counter_in_doc += 1
-                    sig_id = f"doc{doc_idx + 1}_p{page.page_index}_s{sig_counter_in_doc}"
                     pre = self.opencv_preprocessor.preprocess_from_page(
                         page.image_bgr, det.bbox
                     )
+                    # Reject solid filled photos/stamps (>42% ink) or blank regions (<0.8% ink)
+                    ink_pct = float(pre.metrics.get("ink_density_pct", 0.0))
+                    if det.detection_method == "yolo" and (ink_pct > 42.0 or ink_pct < 0.8):
+                        continue
+
+                    sig_counter_in_doc += 1
+                    sig_id = f"doc{doc_idx + 1}_p{page.page_index}_s{sig_counter_in_doc}"
                     embedding = self.siamese_matcher.encode(pre.siamese_canvas)
 
                     rec = ExtractedSignatureRecord(

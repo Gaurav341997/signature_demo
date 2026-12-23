@@ -106,10 +106,15 @@ class YOLOSignatureDetector:
             )
             for idx in flat_indices:
                 x, y, bw, bh = raw_boxes[idx]
+                score = raw_scores[idx]
+                aspect = bw / max(1.0, bh)
+                # Reject square/vertical non-signature logos/icons unless YOLO is very confident
+                if aspect < 1.15 and score < 0.65:
+                    continue
                 detections.append(
                     SignatureDetection(
                         bbox=(int(x), int(y), int(x + bw), int(y + bh)),
-                        confidence=raw_scores[idx],
+                        confidence=score,
                         label=raw_labels[idx],
                         detection_method="yolo",
                     )
